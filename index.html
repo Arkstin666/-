@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>合约仓位计算器</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131e30;--panel2:#1b2940;--text:#f3f6fb;--muted:#9eacc1;--line:#2a3950;--green:#42d392;--red:#ff737d;--blue:#7eb6ff}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#101a2b,#0b1220 45%);color:var(--text);font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom))}
+main{max-width:620px;margin:0 auto}.top{padding:22px 2px 16px}.eyebrow{color:var(--blue);font-size:12px;font-weight:700;letter-spacing:.12em}.top h1{font-size:26px;margin:7px 0}.top p,.hint{color:var(--muted);font-size:13px;line-height:1.5;margin:6px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}.card h2{font-size:16px;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{min-width:0}.field label{display:block;color:var(--muted);font-size:12px;margin:0 0 7px}.field input{width:100%;background:#0c1524;color:var(--text);border:1px solid var(--line);border-radius:11px;padding:13px 11px;font-size:17px;outline:none}.field input:focus{border-color:var(--blue)}
+.full{grid-column:1/-1}.unit{font-size:11px;color:var(--muted);margin-top:5px}
+.results{background:linear-gradient(145deg,#172a3c,#132033);border-color:#30445c}.biglabel{font-size:12px;color:var(--muted)}.big{font-size:30px;font-weight:800;color:var(--green);margin:5px 0 2px;overflow-wrap:anywhere}.sub{font-size:12px;color:var(--muted)}
+.rows{margin-top:14px}.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:14px}.row span:first-child{color:var(--muted)}.row strong{text-align:right;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;border-radius:999px;padding:5px 9px;background:#20334b;color:#b8d5ff;font-size:11px;font-weight:700}
+.notice{font-size:12px;line-height:1.55;color:var(--muted);padding:0 3px}.warn{color:#ffd18a}.error{color:var(--red);font-size:13px;margin-top:10px}
+button{width:100%;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--text);padding:13px;font-size:15px;font-weight:650;margin-top:12px}
+footer{padding:12px 3px 24px;color:var(--muted);font-size:11px;line-height:1.6}
+@media(max-width:380px){.grid{gap:9px}.field input{font-size:16px;padding:12px 9px}}
+</style>
+</head>
+<body>
+<main>
+<header class="top">
+ <div class="eyebrow">PERPETUAL FUTURES · RISK TOOL</div>
+ <h1>合约仓位计算器</h1>
+ <p>先按图表确定入场价和技术止损，再计算仓位。目标是让价格亏损、开平仓手续费及预留费用合计不超过风险预算。</p>
+</header>
+
+<section class="card">
+ <h2>交易参数 <span class="pill">USDT 线性合约</span></h2>
+ <div class="grid">
+  <div class="field"><label for="risk">单笔总风险上限（USD）</label><input id="risk" type="number" min="0" step="0.01" value="15"></div>
+  <div class="field"><label for="buffer">滑点 / 其他费用预留（USD）</label><input id="buffer" type="number" min="0" step="0.01" value="1.5"></div>
+  <div class="field"><label for="entry">入场价格</label><input id="entry" type="number" min="0" step="any" value="100"></div>
+  <div class="field"><label for="stop">止损触发价格</label><input id="stop" type="number" min="0" step="any" value="99.5"></div>
+  <div class="field"><label for="target">止盈价格（可选）</label><input id="target" type="number" min="0" step="any" value="101"></div>
+  <div class="field"><label for="fee">单边手续费率（%）</label><input id="fee" type="number" min="0" step="0.001" value="0.04"></div>
+  <div class="field full"><label for="funding">额外资金费用预留（USD，可选）</label><input id="funding" type="number" min="0" step="0.01" value="0"></div>
+ </div>
+ <div class="hint">手续费率按每一边填写；例如开仓 0.04%、平仓 0.04%，这里填 0.04，而不是 0.08。</div>
+ <button id="reset" type="button">恢复示例参数</button>
+</section>
+
+<section class="card results" aria-live="polite">
+ <div class="biglabel">建议下单数量（基础币数量）</div>
+ <div class="big" id="qty">—</div>
+ <div class="sub" id="direction">输入有效价格后自动计算多 / 空方向</div>
+ <div class="rows">
+  <div class="row"><span>仓位名义价值</span><strong id="notional">—</strong></div>
+  <div class="row"><span>盈亏平衡价</span><strong id="breakeven">—</strong></div>
+  <div class="row"><span>价格触及止损的亏损</span><strong id="priceLoss">—</strong></div>
+  <div class="row"><span>开仓手续费估算</span><strong id="openFee">—</strong></div>
+  <div class="row"><span>平仓手续费估算</span><strong id="closeFee">—</strong></div>
+  <div class="row"><span>滑点 / 其他费用预留</span><strong id="bufferOut">—</strong></div>
+  <div class="row"><span>额外资金费用预留</span><strong id="fundingOut">—</strong></div>
+  <div class="row"><span><b>预算内预计总风险</b></span><strong id="totalRisk">—</strong></div>
+  <div class="row"><span>止盈后的预计净盈利</span><strong id="netProfit">—</strong></div>
+  <div class="row"><span>净盈亏比（净盈利 ÷ 风险预算）</span><strong id="rr">—</strong></div>
+ </div>
+ <div class="error" id="error"></div>
+</section>
+
+<div class="notice">
+ <b class="warn">重要：</b>这是按线性 USDT 合约、数量单位为基础币、开平仓费率相同估算。真实成交可能因滑点、部分成交、手续费等级、合约面值、资金费率及强平规则而不同。请先核对你实际交易平台 / Kraken Prop 面板显示的费率与合约规格。止损市价单无法保证成交价，风险可能超过预算。
+</div>
+<footer>计算逻辑：数量 =（风险上限 − 预留费用 − 资金费用预留）÷（每单位止损价格损失 + 每单位开仓费 + 每单位平仓费）。杠杆影响保证金需求，不改变相同名义仓位的价格盈亏及手续费计算。</footer>
+</main>
+<script>
+const ids=['risk','buffer','entry','stop','target','fee','funding'];
+const el=id=>document.getElementById(id);
+const money=n=>Number.isFinite(n)?'$'+n.toFixed(2):'—';
+function calc(){
+ const v={}; ids.forEach(k=>v[k]=Number(el(k).value));
+ const {risk,buffer,entry,stop,target,fee,funding}=v;
+ const err=el('error'); err.textContent='';
+ const valid=ids.every(k=>el(k).value.trim()!==''&&Number.isFinite(v[k])) &&
+ risk>0&&buffer>=0&&entry>0&&stop>0&&entry!==stop&&fee>=0&&funding>=0&&risk>buffer+funding;
+ if(!valid){
+  ['qty','notional','breakeven','priceLoss','openFee','closeFee','bufferOut','fundingOut','totalRisk','netProfit','rr'].forEach(k=>el(k).textContent='—');
+  el('direction').textContent='请检查输入：风险预算必须大于预留费用，入场价和止损价必须大于零且不能相同。';
+  if(risk<=buffer+funding)err.textContent='风险预算必须大于滑点预留与资金费用预留之和。';
+  return;
+ }
+ const rate=fee/100;
+ const perUnitLoss=Math.abs(entry-stop);
+ const perUnitOpen=entry*rate;
+ const perUnitClose=stop*rate;
+ const available=risk-buffer-funding;
+ const qty=available/(perUnitLoss+perUnitOpen+perUnitClose);
+ const notional=qty*entry;
+ const priceLoss=qty*perUnitLoss;
+ const openFee=qty*perUnitOpen;
+ const closeFee=qty*perUnitClose;
+ const total=priceLoss+openFee+closeFee+buffer+funding;
+ const isLong=stop<entry;
+ const be=isLong ? entry*(1+rate)/(1-rate) : entry*(1-rate)/(1+rate);
+ el('qty').textContent=qty.toFixed(6);
+ el('direction').textContent=(isLong?'多头 / Long':'空头 / Short')+' · 价格止损距离 '+(Math.abs(entry-stop)/entry*100).toFixed(4)+'%';
+ el('notional').textContent=money(notional);
+ el('breakeven').textContent=be.toFixed(6);
+ el('priceLoss').textContent=money(priceLoss);
+ el('openFee').textContent=money(openFee);
+ el('closeFee').textContent=money(closeFee);
+ el('bufferOut').textContent=money(buffer);
+ el('fundingOut').textContent=money(funding);
+ el('totalRisk').textContent=money(total);
+ const targetValid=target>0&&(isLong?target>entry:target<entry);
+ if(targetValid){
+  const gross=qty*Math.abs(target-entry);
+  const targetFees=qty*(entry+target)*rate;
+  const net=gross-targetFees-funding;
+  el('netProfit').textContent=money(net);
+  el('rr').textContent=net>0?'1 : '+(net/risk).toFixed(2):'止盈净收益≤0';
+ }else{
+  el('netProfit').textContent='—';
+  el('rr').textContent='—';
+ }
+}
+ids.forEach(k=>el(k).addEventListener('input',calc));
+el('reset').addEventListener('click',()=>{
+ const d={risk:15,buffer:1.5,entry:100,stop:99.5,target:101,fee:0.04,funding:0};
+ Object.entries(d).forEach(([k,v])=>el(k).value=v);
+ calc();
+});
+calc();
+</script>
+</body>
+</html>
