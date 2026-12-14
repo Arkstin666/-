@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101827"><title>Kraken 仓位计算器</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#141f31;--muted:#91a0b7;--text:#edf3fb;--line:#29384e;--blue:#65a9ff;--green:#39c98a;--red:#ff7272;--yellow:#f5c96a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:18px 14px 36px}
+main{max-width:620px;margin:auto}h1{font-size:23px;margin:4px 0 6px}.sub{color:var(--muted);font-size:13px;margin-bottom:18px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0}.section{font-weight:700;margin:0 0 13px;font-size:16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{min-width:0}.field.full{grid-column:1/-1}label{display:block;color:var(--muted);font-size:12px;margin:0 0 6px}input,select{width:100%;border:1px solid #35465f;border-radius:10px;background:#0d1727;color:var(--text);font-size:16px;padding:12px;outline:none}input:focus,select:focus{border-color:var(--blue)}
+.results{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metric{background:#0d1727;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.metric .k{font-size:12px;color:var(--muted);margin-bottom:6px}.metric .v{font-size:19px;font-weight:750;overflow-wrap:anywhere}.metric .hint{font-size:11px;color:var(--muted);margin-top:5px}.highlight{border-color:#3b765f;background:#10251f}.highlight .v{color:var(--green)}.warn .v{color:var(--yellow)}
+.be-panel{border:1px solid #39775e;background:linear-gradient(145deg,#10251f,#101e2c)}.be-number{font-size:27px;font-weight:800;color:var(--green);margin:2px 0 5px}.be-note{font-size:12px;color:#b6c8c3;line-height:1.5}
+.scale{position:relative;height:68px;margin:16px 4px 4px}.track{position:absolute;left:0;right:0;top:29px;height:5px;border-radius:8px;background:#35445a}.marker{position:absolute;top:18px;width:2px;height:27px;background:var(--blue);transform:translateX(-50%)}.marker:after{content:attr(data-label);position:absolute;top:30px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10px;color:var(--muted)}.marker.be{height:36px;top:13px;background:var(--green);width:3px}.marker.be:after{color:var(--green);font-weight:700}.marker.stop{background:var(--red)}.marker.target{background:var(--yellow)}.marker.entry{background:var(--blue)}
+.note{font-size:12px;color:var(--muted);line-height:1.55;margin-top:12px}.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}.row:last-child{border-bottom:0}.row span:first-child{color:var(--muted)}.positive{color:var(--green)}.negative{color:var(--red)}button{width:100%;border:0;border-radius:11px;padding:13px;background:#263c59;color:#fff;font-size:14px;font-weight:650;margin-top:12px}
+@media(max-width:380px){.grid,.results{grid-template-columns:1fr 1fr}.metric .v{font-size:17px}}
+</style></head>
+<body><main>
+<h1>Kraken 仓位计算器</h1><div class="sub">按止损距离反推仓位，并把手续费与滑点缓冲计入风险预算</div>
+<section class="panel"><div class="section">交易参数</div><div class="grid">
+<div class="field"><label for="direction">交易方向</label><select id="direction"><option value="long">做多 / Long</option><option value="short">做空 / Short</option></select></div>
+<div class="field"><label for="risk">最大风险预算（USDT）</label><input id="risk" type="number" step="0.01" value="15"></div>
+<div class="field"><label for="entry">入场价格</label><input id="entry" type="number" step="any" value="100"></div>
+<div class="field"><label for="stop">计划止损价格</label><input id="stop" type="number" step="any" value="99.5"></div>
+<div class="field"><label for="target">止盈价格</label><input id="target" type="number" step="any" value="101"></div>
+<div class="field"><label for="fee">单边手续费率（%）</label><input id="fee" type="number" step="any" value="0.04"></div>
+<div class="field"><label for="slippage">滑点及其他费用预留（USDT）</label><input id="slippage" type="number" step="0.01" value="1.50"></div>
+<div class="field"><label for="funding">额外资金费预留（USDT）</label><input id="funding" type="number" step="0.01" value="0"></div>
+</div></section>
+<section class="panel"><div class="section">盈亏平衡价</div><div class="be-panel" style="padding:14px;border-radius:12px"><div class="be-number" id="bePrice">—</div><div class="be-note" id="beText">价格到达该位置时，预计扣除开仓和平仓手续费后，净盈亏约为 0。</div></div>
+<div class="scale"><div class="track"></div><div class="marker stop" id="mStop" data-label="止损"></div><div class="marker entry" id="mEntry" data-label="入场"></div><div class="marker be" id="mBE" data-label="保本线"></div><div class="marker target" id="mTarget" data-label="止盈"></div></div>
+<div class="note">示意线仅用于比较价格位置；盈亏平衡价按开平仓手续费及全部滑点/资金费预留计算，是保守保本价；实际支出低于预留时，实际保本价会更有利。</div></section>
+<section class="panel"><div class="section">仓位与盈亏结果</div><div class="results">
+<div class="metric highlight"><div class="k">建议数量（基础币）</div><div class="v" id="qty">—</div><div class="hint">按风险预算反推</div></div>
+<div class="metric"><div class="k">名义仓位价值</div><div class="v" id="notional">—</div></div>
+<div class="metric"><div class="k">止损价格亏损</div><div class="v" id="priceLoss">—</div></div>
+<div class="metric"><div class="k">开仓 + 平仓手续费</div><div class="v" id="fees">—</div></div>
+<div class="metric warn"><div class="k">滑点预留</div><div class="v" id="slipOut">—</div></div>
+<div class="metric"><div class="k">止损时预计总风险</div><div class="v" id="totalRisk">—</div></div>
+<div class="metric"><div class="k">止盈时预计净利润</div><div class="v positive" id="netProfit">—</div></div>
+<div class="metric"><div class="k">净盈亏比（R）</div><div class="v" id="rr">—</div></div>
+</div><div class="note" id="status">输入价格后自动计算。默认假设 USDT 线性合约，开仓和平仓均按相同单边费率计算。</div></section>
+<button id="reset">恢复默认示例</button>
+<div class="note">重要：滑点预留是风险缓冲，不是交易所必收费用。若实际滑点超过预留，实际亏损可能超过风险预算。请核对 Kraken 账户实际费率、合约面值及资金费规则。</div>
+</main>
+<script>
+const ids=['direction','risk','entry','stop','target','fee','slippage','funding'];const el=id=>document.getElementById(id);const val=id=>Number(el(id).value);const money=n=>Number.isFinite(n)?'$'+n.toFixed(2):'—';const price=n=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:8}):'—';
+function set(id,v){el(id).textContent=v}
+function calc(){const dir=el('direction').value,risk=val('risk'),e=val('entry'),s=val('stop'),t=val('target'),f=val('fee')/100,slip=val('slippage'),fund=val('funding');
+const valid=[risk,e,s,t,f,slip,fund].every(Number.isFinite)&&risk>0&&e>0&&s>0&&t>0&&f>=0&&slip>=0&&fund>=0;
+if(!valid){['qty','notional','priceLoss','fees','slipOut','totalRisk','netProfit','rr','bePrice'].forEach(id=>set(id,'—'));set('beText','请先输入有效的交易参数。');set('status','请检查输入：价格和风险预算必须大于 0，费率与预留不能为负数。');['mStop','mEntry','mBE','mTarget'].forEach(id=>el(id).style.left='0%');return}
+const stopDist=dir==='long'?e-s:s-e,targetDist=dir==='long'?t-e:e-t;
+if(stopDist<=0||targetDist<=0){set('status',dir==='long'?'做多时应满足：止损价低于入场价，止盈价高于入场价。':'做空时应满足：止损价高于入场价，止盈价低于入场价。');['qty','notional','priceLoss','fees','slipOut','totalRisk','netProfit','rr','bePrice'].forEach(id=>set(id,'—'));return}
+const budget=risk-slip-fund,denom=stopDist+e*f+s*f;
+if(budget<=0||denom<=0){['qty','notional','priceLoss','fees','slipOut','totalRisk','netProfit','rr','bePrice'].forEach(id=>set(id,'—'));set('beText','风险预算不足，无法计算保本价。');set('status','滑点与资金费预留已用完风险预算，无法建立仓位。');return}
+const q=budget/denom,notional=q*e,priceLoss=q*stopDist,openFee=q*e*f,closeStopFee=q*s*f,total=priceLoss+openFee+closeStopFee+slip+fund;
+const closeTargetFee=q*t*f,grossTarget=q*targetDist,net=grossTarget-openFee-closeTargetFee-fund;
+// Exact fee-only breakeven for linear contracts; direction-specific exit price.
+const reservePerUnit=(slip+fund)/q;
+const be=dir==='long'
+  ? (e*(1+f)+reservePerUnit)/(1-f)
+  : (e*(1-f)-reservePerUnit)/(1+f);
+set('qty',q.toFixed(6));set('notional',money(notional));set('priceLoss',money(priceLoss));set('fees',money(openFee+closeStopFee));set('slipOut',money(slip));set('totalRisk',money(total));set('netProfit',money(net));set('rr',total>0?(net/total).toFixed(2)+' R':'—');set('bePrice',price(be));
+set('beText',`已计入开仓和平仓手续费，并按滑点/其他费用预留 ${money(slip)} 与资金费预留 ${money(fund)} 全部发生来计算保守保本价；实际费用低于预留时，真实保本价会更接近入场价。`);
+set('status',`建议仓位 ${q.toFixed(6)} 单位；计划止损成交且未超出预留时，预计总风险约 ${money(total)}。`);
+const vals=[s,e,be,t],lo=Math.min(...vals),hi=Math.max(...vals),pad=(hi-lo)*.12||Math.abs(e)*.01;const min=lo-pad,max=hi+pad;[['mStop',s],['mEntry',e],['mBE',be],['mTarget',t]].forEach(([id,v])=>{el(id).style.left=((v-min)/(max-min)*100)+'%'});
+}
+// Recalculate on both input and change events for better iOS Safari compatibility.
+ids.forEach(id=>{
+  el(id).addEventListener('input',calc);
+  el(id).addEventListener('change',calc);
+});
+el('reset').addEventListener('click',()=>{
+  const defaults={direction:'long',risk:15,entry:100,stop:99.5,target:101,fee:.04,slippage:1.5,funding:0};
+  Object.entries(defaults).forEach(([k,v])=>{el(k).value=v});
+  calc();
+});
+window.addEventListener('pageshow',calc);
+calc();
+</script></body></html>
